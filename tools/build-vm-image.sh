@@ -19,7 +19,7 @@
 # Environment:
 #   ROOTFS_SIZE_MB   rootfs image size in MB (default 4096; use ~1536 for
 #                    memory/storage-constrained targets such as an emulator)
-#   ROOT_PW          guest root password (default "dockermobile")
+#   ROOT_PW          guest root password (default "pocketstack")
 #
 # Output: <output-dir>/{vmlinuz-virt,initramfs-virt,rootfs.img,rootfs.img.gz}
 # Drop those onto a web server (asset mirror) or import them from the app's
@@ -158,12 +158,19 @@ cat > "$ROOT/etc/init.d/dockhand" <<'EOF'
 description="Dockhand stack"
 
 depend() {
+    need net
     need docker
     after docker net
 }
 
 start() {
     ebegin "Starting Dockhand"
+    i=0
+    while [ "$i" -lt 30 ]; do
+        if /usr/bin/docker info >/dev/null 2>&1; then break; fi
+        sleep 1
+        i=$((i + 1))
+    done
     mkdir -p /opt/dockhand/data
     /usr/bin/docker compose -f /root/dockhand/docker-compose.yml up -d
     eend $?
