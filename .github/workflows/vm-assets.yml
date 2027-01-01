@@ -1,4 +1,4 @@
-name: Build Pocketstack VM assets
+name: Build Vmdroid VM assets
 
 # vm-assets/ is build output and is never committed (rootfs.img alone is 1.5 GB).
 # This builds it once on CI and attaches it to a GitHub Release, so users can
@@ -38,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build Pocketstack VM assets
+      - name: Build Vmdroid VM assets
         env:
           ROOTFS_SIZE_MB: ${{ github.event.inputs.rootfs_size_mb || '4096' }}
         run: |
@@ -55,15 +55,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
-          name: Pocketstack VM assets ${{ github.event.inputs.tag || github.ref_name }}
+          name: Vmdroid VM assets ${{ github.event.inputs.tag || github.ref_name }}
           body: |
-            Alpine + Docker + Dockhand VM assets for Pocketstack, built by
+            Alpine + Docker + Dockhand VM assets for Vmdroid, built by
             `tools/build-vm-image.sh` on an arm64 runner.
 
             In the app: **VM assets → Download all**. The default mirror is
             `https://github.com/${{ github.repository }}/releases/download/${{ github.event.inputs.tag || github.ref_name }}`
 
-            The guest root password is the script default (`pocketstack`).
+            The guest root password is the script default (`vmdroid`).
             This is a prototype — do not expose it to an untrusted network.
           files: |
             vm-assets/vmlinuz-virt

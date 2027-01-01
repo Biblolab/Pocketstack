@@ -1,4 +1,4 @@
-# Pocketstack
+# Vmdroid
 
 Prototype Android companion for running a small Linux VM on an unrooted phone. The guest runs Alpine Linux with Docker/Compose plus Dockhand and a socket proxy, so Dockdroid can later connect to `http://127.0.0.1:3000`.
 
@@ -15,20 +15,20 @@ This is a prototype for hardware/runtime testing, not a finished product.
 
 ## Install
 
-1. Install the APK from [Releases](https://github.com/Biblolab/Pocketstack/releases/latest).
+1. Install the APK from [Releases](https://github.com/Biblolab/Vmdroid/releases/latest).
 2. Download the VM assets from the `vm-assets-v1` release. The app prefills that mirror URL; tap **Download all** in the VM assets card.
 3. Tap **Start**. First boot is slow under TCG; wait for Dockhand.
 4. Open `http://127.0.0.1:3000` on the phone for Dockhand.
 
-Root SSH in the guest: `ssh -p 2222 root@127.0.0.1`, default password `pocketstack`.
+Root SSH in the guest: `ssh -p 2222 root@127.0.0.1`, default password `vmdroid`.
 
 ## AVF / Gunyah probe
 
 Grant the development permissions over adb, then tap **Recheck AVF** in the app:
 
 ```bash
-adb shell pm grant com.biblolab.pocketstack android.permission.MANAGE_VIRTUAL_MACHINE
-adb shell pm grant com.biblolab.pocketstack android.permission.USE_CUSTOM_VIRTUAL_MACHINE
+adb shell pm grant com.biblolab.vmdroid android.permission.MANAGE_VIRTUAL_MACHINE
+adb shell pm grant com.biblolab.vmdroid android.permission.USE_CUSTOM_VIRTUAL_MACHINE
 ```
 
 The card reports the virtualization feature, both permissions, `/apex/com.android.virt/bin/vm`, `/dev/vhost-vsock`, hypervisor properties and whether the VirtualizationService binder is reachable. Actual AVF boot is not implemented yet.

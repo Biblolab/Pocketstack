@@ -19,7 +19,7 @@
 # Environment:
 #   ROOTFS_SIZE_MB   rootfs image size in MB (default 4096; use ~1536 for
 #                    memory/storage-constrained targets such as an emulator)
-#   ROOT_PW          guest root password (default "pocketstack")
+#   ROOT_PW          guest root password (default "vmdroid")
 #
 # Output: <output-dir>/{vmlinuz-virt,initramfs-virt,rootfs.img,rootfs.img.gz}
 # Drop those onto a web server (asset mirror) or import them from the app's
@@ -31,7 +31,7 @@ OUT="${1:-$(pwd)/vm-assets}"
 ALPINE_VERSION="3.20"
 ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine"
 DOCKER_TCP_PORT=2375
-ROOT_PW="${ROOT_PW:-pocketstack}"       # console login: root / <ROOT_PW>
+ROOT_PW="${ROOT_PW:-vmdroid}"       # console login: root / <ROOT_PW>
 ROOTFS_SIZE_MB="${ROOTFS_SIZE_MB:-4096}"
 
 mkdir -p "$OUT"
@@ -43,7 +43,7 @@ mkdir -p "$OUT"
 # generated from the rootfs itself instead, which keeps kernel, modules and
 # initramfs on exactly the same version.
 echo "==> [1/2] Building ${ROOTFS_SIZE_MB} MB rootfs + matching kernel inside an alpine:${ALPINE_VERSION} container"
-cat > /tmp/dockermobile-rootfs-setup.sh <<'EOS'
+cat > /tmp/vmdroid-rootfs-setup.sh <<'EOS'
 set -euo pipefail
 
 OUT=/out
@@ -236,7 +236,7 @@ docker run --rm \
     -e ROOT_PW="$ROOT_PW" \
     -e DOCKER_TCP_PORT="$DOCKER_TCP_PORT" \
     -v "$OUT:/out" \
-    -v /tmp/dockermobile-rootfs-setup.sh:/setup.sh \
+    -v /tmp/vmdroid-rootfs-setup.sh:/setup.sh \
     "alpine:${ALPINE_VERSION}" \
     sh /setup.sh
 

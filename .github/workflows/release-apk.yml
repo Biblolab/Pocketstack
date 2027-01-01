@@ -1,4 +1,4 @@
-name: Build Pocketstack APK
+name: Build Vmdroid APK
 
 # Builds a signed release APK and attaches it to a GitHub Release.
 #
@@ -108,7 +108,7 @@ jobs:
       - name: Rename artifact
         id: rename
         run: |
-          OUT="pocketstack-${{ steps.version.outputs.name }}.apk"
+          OUT="vmdroid-${{ steps.version.outputs.name }}.apk"
           cp "${{ steps.verify.outputs.apk }}" "$OUT"
           sha256sum "$OUT" | tee "$OUT.sha256"
           echo "apk=$OUT" >> "$GITHUB_OUTPUT"
@@ -122,9 +122,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
-          name: Pocketstack ${{ steps.version.outputs.name }}
+          name: Vmdroid ${{ steps.version.outputs.name }}
           body: |
-            Pocketstack prototype APK for arm64-v8a Android 8+ devices.
+            Vmdroid prototype APK for arm64-v8a Android 8+ devices.
 
             Signature verified in CI: **${{ steps.verify.outputs.signed }}**
 
@@ -133,8 +133,8 @@ jobs:
             tap **Download all** then **Start**.
 
             AVF/Gunyah permission test:
-            `adb shell pm grant com.biblolab.pocketstack android.permission.MANAGE_VIRTUAL_MACHINE`
-            `adb shell pm grant com.biblolab.pocketstack android.permission.USE_CUSTOM_VIRTUAL_MACHINE`
+            `adb shell pm grant com.biblolab.vmdroid android.permission.MANAGE_VIRTUAL_MACHINE`
+            `adb shell pm grant com.biblolab.vmdroid android.permission.USE_CUSTOM_VIRTUAL_MACHINE`
 
             QEMU is GPLv2; sources: https://github.com/termux/termux-packages and https://www.qemu.org.
           files: |

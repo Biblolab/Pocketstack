@@ -14,11 +14,11 @@ val keystorePath: String? = System.getenv("KEYSTORE_FILE")
 val hasSigningKey = !keystorePath.isNullOrBlank() && file(keystorePath).exists()
 
 android {
-    namespace = "com.biblolab.pocketstack"
+    namespace = "com.biblolab.vmdroid"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.biblolab.pocketstack"
+        applicationId = "com.biblolab.vmdroid"
         minSdk = 26
         targetSdk = 35
         // CI overrides these from the release tag.
@@ -33,7 +33,7 @@ android {
             create("release") {
                 storeFile = file(keystorePath!!)
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")?.trim() ?: "pocketstack"
+                keyAlias = System.getenv("KEY_ALIAS")?.trim() ?: "vmdroid"
                 keyPassword = System.getenv("KEY_PASSWORD")?.trim() ?: System.getenv("KEYSTORE_PASSWORD")
                 storeType = System.getenv("KEYSTORE_TYPE")?.trim() ?: "PKCS12"
                 // v1 as well, so the APK installs on API 26-ish devices too.

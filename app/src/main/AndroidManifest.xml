@@ -14,8 +14,8 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- AVF / Gunyah probe. Both permissions are development-grantable on supported devices:
-         adb shell pm grant com.biblolab.pocketstack android.permission.MANAGE_VIRTUAL_MACHINE
-         adb shell pm grant com.biblolab.pocketstack android.permission.USE_CUSTOM_VIRTUAL_MACHINE -->
+         adb shell pm grant com.biblolab.vmdroid android.permission.MANAGE_VIRTUAL_MACHINE
+         adb shell pm grant com.biblolab.vmdroid android.permission.USE_CUSTOM_VIRTUAL_MACHINE -->
     <uses-feature android:name="android.software.virtualization_framework" android:required="false" />
     <uses-permission android:name="android.permission.MANAGE_VIRTUAL_MACHINE" />
     <uses-permission android:name="android.permission.USE_CUSTOM_VIRTUAL_MACHINE" />
@@ -29,13 +29,13 @@
     </queries>
 
     <application
-        android:name=".PocketstackApp"
+        android:name=".VmdroidApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.DockerMobile"
+        android:theme="@style/Theme.Vmdroid"
         android:usesCleartextTraffic="true"
         tools:targetApi="34">
 
@@ -66,7 +66,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps the embedded Pocketstack Linux VM (Docker + Dockhand) running in the background" />
+                android:value="Keeps the embedded Vmdroid Linux VM (Docker + Dockhand) running in the background" />
         </service>
     </application>
 

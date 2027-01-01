@@ -1,13 +1,13 @@
 # kotlinx.serialization
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
--keepclassmembers class com.biblolab.pocketstack.** {
+-keepclassmembers class com.biblolab.vmdroid.** {
     *** Companion;
 }
--keepclasseswithmembers class com.biblolab.pocketstack.** {
+-keepclasseswithmembers class com.biblolab.vmdroid.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class com.biblolab.pocketstack.**$$serializer { *; }
+-keep,includedescriptorclasses class com.biblolab.vmdroid.**$$serializer { *; }
 
 # SnakeYAML (reflection based YAML parsing for compose.yaml)
 -keep class org.yaml.snakeyaml.** { *; }
