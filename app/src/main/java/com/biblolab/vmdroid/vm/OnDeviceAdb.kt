@@ -61,8 +61,21 @@ class OnDeviceAdb(private val context: Context) {
     private val binary: File
         get() = File(context.applicationInfo.nativeLibraryDir, "libadb.so")
 
+    fun ensureExecutable(): Boolean {
+        val file = binary
+        if (!file.exists()) return false
+        if (file.canExecute()) return true
+        runCatching { file.setExecutable(true, true) }
+        return file.canExecute()
+    }
+
     val available: Boolean
-        get() = binary.exists() && binary.canExecute()
+        get() = ensureExecutable()
+
+    fun diagnostics(): String {
+        val file = binary
+        return "path=${file.absolutePath} exists=${file.exists()} canExecute=${file.canExecute()}"
+    }
 
     private suspend fun run(vararg args: String, timeoutSec: Long = 45): AdbResult = withContext(Dispatchers.IO) {
         if (!available) {
@@ -163,8 +176,24 @@ class OnDeviceAdb(private val context: Context) {
         return if (port in 1..65535) HostPort(host, port) else null
     }
 
+    suspend fun version(): AdbResult {
+        val r = run("version")
+        return r.copy(output = "adb version\n${r.output.ifBlank { "exit ${r.exitCode}" }}".trim())
+    }
+
     suspend fun pairAndGrant(pairTarget: HostPort, code: String): AdbResult {
         val log = StringBuilder()
+        if (!available) {
+            return AdbResult(-1, "ADB helper cannot run: ${diagnostics()}")
+        }
+        val ver = run("version")
+        log.appendLine(ver.output.ifBlank { "adb version exit ${ver.exitCode}" })
+        if (ver.exitCode != 0) {
+            return AdbResult(
+                -1,
+                log.toString().trim() + "\nADB client failed to start. ${diagnostics()}",
+            )
+        }
         log.appendLine("adb pair ${pairTarget.target}")
         val pair = run("pair", pairTarget.target, code.trim())
         log.appendLine(pair.output)

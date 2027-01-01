@@ -99,6 +99,17 @@ fun VmScreen() {
         }.onFailure { adbLog = "Could not open Developer options: ${it.message}" }
     }
 
+    fun testAdbHelper() {
+        if (adbBusy) return
+        adbBusy = true
+        adbLog = "Testing ADB helper…"
+        scope.launch {
+            val r = if (adb.available) adb.version() else com.biblolab.vmdroid.vm.AdbResult(-1, "ADB helper cannot run: ${adb.diagnostics()}")
+            adbLog = r.output
+            adbBusy = false
+        }
+    }
+
     fun pairAndGrantWireless() {
         if (adbBusy) return
         val target = parseHostPort(pairTarget)
@@ -447,7 +458,19 @@ fun VmScreen() {
                             onClick = { openDeveloperSettings() },
                             modifier = Modifier.weight(1f),
                         )
+                        OutlineAction(
+                            label = "Test ADB",
+                            onClick = { testAdbHelper() },
+                            enabled = !adbBusy,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (adb.available) "ADB helper: ready" else "ADB helper: not runnable — ${adb.diagnostics()}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (adb.available) AppTheme.colors.labelSecondary else AppTheme.colors.statusError,
+                    )
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = pairTarget,
@@ -474,7 +497,7 @@ fun VmScreen() {
                         FilledAction(
                             label = "Pair & grant",
                             onClick = { pairAndGrantWireless() },
-                            enabled = !adbBusy && adb.available,
+                            enabled = !adbBusy,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -499,26 +522,16 @@ fun VmScreen() {
                         OutlineAction(
                             label = "Connect & grant",
                             onClick = { connectManualAndGrant() },
-                            enabled = !adbBusy && adb.available,
+                            enabled = !adbBusy,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    if (!adb.available) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "ADB helper not present in this APK build.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = AppTheme.colors.statusError,
-                        )
-                    }
-                    if (adbLog.isNotBlank()) {
-                        Spacer(Modifier.height(10.dp))
-                        MonoText(
-                            adbLog.takeLast(3000),
-                            modifier = Modifier.fillMaxWidth(),
-                            color = AppTheme.colors.labelSecondary,
-                        )
-                    }
+                    Spacer(Modifier.height(10.dp))
+                    MonoText(
+                        adbLog.ifBlank { "ADB output will appear here. Tap Test ADB or Pair & grant." }.takeLast(3000),
+                        modifier = Modifier.fillMaxWidth(),
+                        color = AppTheme.colors.labelSecondary,
+                    )
                 }
             }
 
