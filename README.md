@@ -28,8 +28,8 @@ Vmdroid bundles the Termux `adb` client so it can pair with Android's own Wirele
 
 1. Open **Developer options** from the app (or Settings → About phone → tap Build number 7 times).
 2. Turn on **Wireless debugging**.
-3. Tap **Pair device with pairing code**. Enter the pairing port and 6-digit code in Vmdroid, tap **Pair**.
-4. Go back to the main **Wireless debugging** screen. Enter the port shown there, tap **Connect & grant**.
+3. Tap **Pair device with pairing code**. Enter the full **IP:Port** and **Wi-Fi pairing code** shown in that popup into Vmdroid, then tap **Pair & grant**.
+4. Vmdroid discovers the connection port over mDNS and grants both permissions. If auto-discovery fails, it asks for the `IP:Port` shown on the main Wireless debugging screen.
 5. Tap **Recheck AVF**.
 
 Second option if you already have adb on a PC:

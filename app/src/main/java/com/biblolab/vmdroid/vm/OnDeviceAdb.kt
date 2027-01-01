@@ -1,20 +1,60 @@
 package com.biblolab.vmdroid.vm
 
 import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
-data class AdbResult(val exitCode: Int, val output: String) {
+data class AdbResult(
+    val exitCode: Int,
+    val output: String,
+    val needsManualConnect: Boolean = false,
+) {
     val ok: Boolean get() = exitCode == 0
 }
 
+data class HostPort(val host: String, val port: Int) {
+    val target: String
+        get() = if (host.contains(':')) "[$host]:$port" else "$host:$port"
+}
+
+/** Accepts `192.168.1.5:37000`, `[::1]:37000`, or a bare port (uses defaultHost). */
+fun parseHostPort(input: String, defaultHost: String = "127.0.0.1"): HostPort? {
+    val raw = input.trim()
+    if (raw.isEmpty()) return null
+    if (raw.all { it.isDigit() }) {
+        val port = raw.toIntOrNull() ?: return null
+        return if (port in 1..65535) HostPort(defaultHost, port) else null
+    }
+    val host: String
+    val portText: String
+    if (raw.startsWith("[")) {
+        val end = raw.indexOf(']')
+        if (end <= 1) return null
+        host = raw.substring(1, end)
+        if (end + 2 > raw.length || raw[end + 1] != ':') return null
+        portText = raw.substring(end + 2)
+    } else {
+        val colon = raw.lastIndexOf(':')
+        if (colon <= 0 || colon == raw.length - 1) return null
+        host = raw.substring(0, colon)
+        portText = raw.substring(colon + 1)
+    }
+    val port = portText.toIntOrNull() ?: return null
+    if (port !in 1..65535 || host.isBlank()) return null
+    return HostPort(host, port)
+}
+
 /**
- * Runs the bundled Termux adb client from nativeLibraryDir. Used only for the
- * on-device Wireless debugging pairing flow: Android requires a shell UID to
- * grant the two development permissions, and adb is the supported way to get
- * there without a PC.
+ * Runs the bundled Termux adb client from nativeLibraryDir for on-device
+ * Wireless debugging: pair, discover the connection port over mDNS, connect,
+ * and grant the two AVF development permissions.
  */
 class OnDeviceAdb(private val context: Context) {
 
@@ -60,22 +100,105 @@ class OnDeviceAdb(private val context: Context) {
         }
     }
 
-    suspend fun pair(port: Int, code: String): AdbResult {
-        val result = run("pair", "127.0.0.1:$port", code.trim())
-        return result.copy(output = "adb pair 127.0.0.1:$port\n${result.output}".trim())
+    private suspend fun discoverConnectWithNsd(): HostPort? {
+        val nsd = context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
+            ?: return null
+        return withContext(Dispatchers.Main) {
+            withTimeoutOrNull(6000) {
+                suspendCancellableCoroutine<HostPort?> { cont ->
+                    var done = false
+                    lateinit var discovery: NsdManager.DiscoveryListener
+                    discovery = object : NsdManager.DiscoveryListener {
+                        override fun onDiscoveryStarted(regType: String) = Unit
+                        override fun onServiceFound(service: NsdServiceInfo) {
+                            if (done) return
+                            runCatching {
+                                nsd.resolveService(service, object : NsdManager.ResolveListener {
+                                    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
+                                    override fun onServiceResolved(info: NsdServiceInfo) {
+                                        if (done) return
+                                        val host = info.host?.hostAddress
+                                        val port = info.port
+                                        if (!host.isNullOrBlank() && port in 1..65535) {
+                                            done = true
+                                            runCatching { nsd.stopServiceDiscovery(discovery) }
+                                            if (cont.isActive) cont.resume(HostPort(host, port))
+                                        }
+                                    }
+                                })
+                            }
+                        }
+                        override fun onServiceLost(service: NsdServiceInfo) = Unit
+                        override fun onDiscoveryStopped(serviceType: String) = Unit
+                        override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                            if (done) return
+                            done = true
+                            if (cont.isActive) cont.resume(null)
+                        }
+                        override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+                    }
+                    cont.invokeOnCancellation { runCatching { nsd.stopServiceDiscovery(discovery) } }
+                    runCatching {
+                        nsd.discoverServices("_adb-tls-connect._tcp.", NsdManager.PROTOCOL_DNS_SD, discovery)
+                    }.onFailure {
+                        if (!done && cont.isActive) {
+                            done = true
+                            cont.resume(null)
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    suspend fun connectAndGrant(port: Int): AdbResult {
-        val target = "127.0.0.1:$port"
+    private suspend fun discoverConnectWithAdbMdns(log: StringBuilder): HostPort? {
+        val result = run("mdns", "services", timeoutSec = 15)
+        log.appendLine("adb mdns services:")
+        if (result.output.isNotBlank()) log.appendLine(result.output)
+        val line = result.output.lineSequence()
+            .firstOrNull { it.contains("_adb-tls-connect._tcp") } ?: return null
+        val match = Regex("(\\[[0-9a-fA-F:]+\\]|[0-9.]+):(\\d{1,5})").find(line) ?: return null
+        val host = match.groupValues[1].trim('[', ']')
+        val port = match.groupValues[2].toIntOrNull() ?: return null
+        return if (port in 1..65535) HostPort(host, port) else null
+    }
+
+    suspend fun pairAndGrant(pairTarget: HostPort, code: String): AdbResult {
         val log = StringBuilder()
-        log.appendLine("adb connect $target")
-        val connect = run("connect", target)
+        log.appendLine("adb pair ${pairTarget.target}")
+        val pair = run("pair", pairTarget.target, code.trim())
+        log.appendLine(pair.output)
+        val paired = pair.exitCode == 0 && !pair.output.contains("Failed", ignoreCase = true)
+        if (!paired) {
+            return AdbResult(-1, log.toString().trim() + "\nPairing failed. Check the pairing port/code and try again.")
+        }
+
+        log.appendLine("Looking for the Wireless debugging connection service…")
+        val target = discoverConnectWithNsd() ?: discoverConnectWithAdbMdns(log)
+        if (target == null) {
+            return AdbResult(
+                exitCode = 1,
+                output = log.toString().trim() +
+                    "\nPaired, but couldn't find the connection port automatically.\n" +
+                    "Enter the IP:Port from the main Wireless debugging screen below.",
+                needsManualConnect = true,
+            )
+        }
+        log.appendLine("Found connection target ${target.target}")
+        val result = connectAndGrant(target, log)
+        return result
+    }
+
+    suspend fun connectAndGrant(target: HostPort, existingLog: StringBuilder? = null): AdbResult {
+        val log = existingLog ?: StringBuilder()
+        log.appendLine("adb connect ${target.target}")
+        val connect = run("connect", target.target)
         log.appendLine(connect.output)
         val connected = connect.exitCode == 0 &&
             (connect.output.contains("connected to", ignoreCase = true) ||
                 connect.output.contains("already connected", ignoreCase = true))
         if (!connected) {
-            return AdbResult(-1, log.toString().trim())
+            return AdbResult(-1, log.toString().trim() + "\nCould not connect. Check Wireless debugging is enabled and the port is current.")
         }
         val permissions = listOf(
             "android.permission.MANAGE_VIRTUAL_MACHINE",
@@ -83,9 +206,8 @@ class OnDeviceAdb(private val context: Context) {
         )
         var failed = false
         for (permission in permissions) {
-            val label = "pm grant $permission"
-            val result = run("-s", target, "shell", "pm", "grant", context.packageName, permission)
-            log.appendLine("$label -> exit ${result.exitCode}${if (result.output.isNotBlank()) ": ${result.output}" else ""}")
+            val result = run("-s", target.target, "shell", "pm", "grant", context.packageName, permission)
+            log.appendLine("pm grant $permission -> exit ${result.exitCode}${if (result.output.isNotBlank()) ": ${result.output}" else ""}")
             if (result.exitCode != 0) failed = true
         }
         return AdbResult(if (failed) 1 else 0, log.toString().trim())

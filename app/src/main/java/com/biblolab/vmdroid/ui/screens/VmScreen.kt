@@ -60,6 +60,7 @@ import com.biblolab.vmdroid.ui.theme.AppTheme
 import com.biblolab.vmdroid.vm.AssetKind
 import com.biblolab.vmdroid.vm.AvfPermissionReport
 import com.biblolab.vmdroid.vm.OnDeviceAdb
+import com.biblolab.vmdroid.vm.parseHostPort
 import com.biblolab.vmdroid.vm.HypervisorReport
 import com.biblolab.vmdroid.vm.VmService
 import kotlinx.coroutines.launch
@@ -81,9 +82,11 @@ fun VmScreen() {
     var hyp by remember { mutableStateOf<HypervisorReport?>(null) }
     var avfReport by remember { mutableStateOf<AvfPermissionReport?>(null) }
     val adb = remember(context) { OnDeviceAdb(context) }
-    var pairPort by remember { mutableStateOf("") }
+    var pairTarget by remember { mutableStateOf("") }
     var pairCode by remember { mutableStateOf("") }
-    var connectPort by remember { mutableStateOf("") }
+    var manualTarget by remember { mutableStateOf("") }
+    var showManualConnect by remember { mutableStateOf(false) }
+    var lastPairHost by remember { mutableStateOf("127.0.0.1") }
     var adbBusy by remember { mutableStateOf(false) }
     var adbLog by remember { mutableStateOf("") }
 
@@ -96,36 +99,41 @@ fun VmScreen() {
         }.onFailure { adbLog = "Could not open Developer options: ${it.message}" }
     }
 
-    fun pairWireless() {
+    fun pairAndGrantWireless() {
         if (adbBusy) return
-        val port = pairPort.trim().toIntOrNull()
+        val target = parseHostPort(pairTarget)
         val code = pairCode.trim()
-        if (port == null || port !in 1..65535 || code.isBlank()) {
-            adbLog = "Enter the pairing port and 6-digit pairing code."
+        if (target == null || code.isBlank()) {
+            adbLog = "Enter the IP:Port and Wi-Fi pairing code from the pairing popup."
             return
         }
         adbBusy = true
         adbLog = "Pairing…"
+        lastPairHost = target.host
+        showManualConnect = false
         scope.launch {
-            val r = adb.pair(port, code)
-            adbLog = r.output.ifBlank { if (r.ok) "Paired." else "Pairing failed." }
+            val r = adb.pairAndGrant(target, code)
+            adbLog = r.output.ifBlank { if (r.ok) "Done." else "Failed." }
             if (r.ok) pairCode = ""
+            if (r.needsManualConnect) showManualConnect = true
+            avfReport = graph.avf.report()
             adbBusy = false
         }
     }
 
-    fun connectAndGrant() {
+    fun connectManualAndGrant() {
         if (adbBusy) return
-        val port = connectPort.trim().toIntOrNull()
-        if (port == null || port !in 1..65535) {
-            adbLog = "Enter the Wireless debugging port shown on the main Wireless debugging screen."
+        val target = parseHostPort(manualTarget, lastPairHost.ifBlank { "127.0.0.1" })
+        if (target == null) {
+            adbLog = "Enter the IP:Port shown on the main Wireless debugging screen."
             return
         }
         adbBusy = true
         adbLog = "Connecting and granting…"
         scope.launch {
-            val r = adb.connectAndGrant(port)
+            val r = adb.connectAndGrant(target)
             adbLog = r.output.ifBlank { if (r.ok) "Done." else "Failed." }
+            if (r.ok) showManualConnect = false
             avfReport = graph.avf.report()
             adbBusy = false
         }
@@ -423,13 +431,12 @@ fun VmScreen() {
             // ---------------------------------------- on-device adb pairing
             InsetGroup(
                 header = "Grant over Wireless debugging",
-                footer = "Android 11+: Developer options → Wireless debugging. Pairing and connection ports are different.",
+                footer = "Wireless debugging is in Developer options. Vmdroid auto-detects the connection port after pairing.",
             ) {
                 GroupBody {
                     Text(
                         "1. Open Developer options and enable Wireless debugging.\n" +
-                            "2. Tap Pair device with pairing code, enter its port + code below, tap Pair.\n" +
-                            "3. Enter the port from the main Wireless debugging screen, tap Connect & grant.",
+                            "2. Tap Pair device with pairing code. Enter the IP:Port and Wi-Fi pairing code from that popup, then tap Pair & grant.",
                         style = MaterialTheme.typography.bodySmall,
                         color = AppTheme.colors.labelSecondary,
                     )
@@ -442,30 +449,21 @@ fun VmScreen() {
                         )
                     }
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = pairPort,
-                            onValueChange = { pairPort = it.filter(Char::isDigit).take(5) },
-                            label = { Text("Pairing port") },
-                            singleLine = true,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = pairCode,
-                            onValueChange = { pairCode = it.filter(Char::isDigit).take(6) },
-                            label = { Text("Pairing code") },
-                            singleLine = true,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    OutlinedTextField(
+                        value = pairTarget,
+                        onValueChange = { pairTarget = it.trim().take(64) },
+                        label = { Text("Pairing IP:Port") },
+                        placeholder = { Text("192.168.1.50:37000") },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
-                            value = connectPort,
-                            onValueChange = { connectPort = it.filter(Char::isDigit).take(5) },
-                            label = { Text("Wireless debugging port") },
+                            value = pairCode,
+                            onValueChange = { pairCode = it.filter(Char::isDigit).take(6) },
+                            label = { Text("Wi-Fi pairing code") },
                             singleLine = true,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.weight(1f),
@@ -473,17 +471,36 @@ fun VmScreen() {
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlineAction(
-                            label = "Pair",
-                            onClick = { pairWireless() },
+                        FilledAction(
+                            label = "Pair & grant",
+                            onClick = { pairAndGrantWireless() },
                             enabled = !adbBusy && adb.available,
                             modifier = Modifier.weight(1f),
                         )
-                        FilledAction(
+                    }
+                    if (showManualConnect) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            "Paired, but the connection port wasn't found automatically. Open the main Wireless debugging screen and enter its IP:Port:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppTheme.colors.statusWarn,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = manualTarget,
+                            onValueChange = { manualTarget = it.trim().take(64) },
+                            label = { Text("Connection IP:Port") },
+                            placeholder = { Text("192.168.1.50:41234") },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlineAction(
                             label = "Connect & grant",
-                            onClick = { connectAndGrant() },
+                            onClick = { connectManualAndGrant() },
                             enabled = !adbBusy && adb.available,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     if (!adb.available) {
