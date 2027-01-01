@@ -89,6 +89,28 @@ fun VmScreen() {
     var lastPairHost by remember { mutableStateOf("127.0.0.1") }
     var adbBusy by remember { mutableStateOf(false) }
     var adbLog by remember { mutableStateOf("") }
+    var avfBusy by remember { mutableStateOf(false) }
+    var avfNote by remember { mutableStateOf("") }
+
+    fun recheckAvf() {
+        if (avfBusy) return
+        avfBusy = true
+        avfNote = "Checking…"
+        scope.launch {
+            var r = graph.avf.report()
+            if (!r.readyForDirectTest && adb.available) {
+                val g = adb.grantConnected()
+                if (g.output.isNotBlank()) adbLog = g.output
+                r = graph.avf.report()
+            }
+            avfReport = r
+            avfNote = when {
+                r.readyForDirectTest -> "Both permissions are granted."
+                else -> "Not granted yet. The adb log under Wireless debugging shows why."
+            }
+            avfBusy = false
+        }
+    }
 
     fun openDeveloperSettings() {
         runCatching {
@@ -389,7 +411,7 @@ fun VmScreen() {
             // ------------------------------------------------- AVF permissions
             InsetGroup(
                 header = "AVF permissions",
-                footer = "If denied, grant the two permissions over adb, then tap Recheck AVF.",
+                footer = "Recheck AVF retries the two grants over the existing adb connection and refreshes the rows.",
             ) {
                 val r = avfReport
                 if (r == null) {
@@ -432,9 +454,17 @@ fun VmScreen() {
                             Spacer(Modifier.height(10.dp))
                         }
                         TapTag(
-                            label = "Recheck AVF",
-                            onClick = { avfReport = graph.avf.report() },
+                            label = if (avfBusy) "Checking…" else "Recheck AVF",
+                            onClick = { recheckAvf() },
                         )
+                        if (avfNote.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                avfNote,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (avfReport?.readyForDirectTest == true) AppTheme.colors.statusRunning else AppTheme.colors.statusWarn,
+                            )
+                        }
                     }
                 }
             }

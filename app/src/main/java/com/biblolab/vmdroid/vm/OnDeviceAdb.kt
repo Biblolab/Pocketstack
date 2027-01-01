@@ -229,16 +229,49 @@ class OnDeviceAdb(private val context: Context) {
         if (!connected) {
             return AdbResult(-1, log.toString().trim() + "\nCould not connect. Check Wireless debugging is enabled and the port is current.")
         }
+        val ok = grantPermissions(target.target, log)
+        return AdbResult(if (ok) 0 else 1, log.toString().trim())
+    }
+
+    private suspend fun grantPermissions(serial: String, log: StringBuilder): Boolean {
         val permissions = listOf(
             "android.permission.MANAGE_VIRTUAL_MACHINE",
             "android.permission.USE_CUSTOM_VIRTUAL_MACHINE",
         )
         var failed = false
         for (permission in permissions) {
-            val result = run("-s", target.target, "shell", "pm", "grant", context.packageName, permission)
+            val result = run("-s", serial, "shell", "pm", "grant", context.packageName, permission)
             log.appendLine("pm grant $permission -> exit ${result.exitCode}${if (result.output.isNotBlank()) ": ${result.output}" else ""}")
             if (result.exitCode != 0) failed = true
         }
-        return AdbResult(if (failed) 1 else 0, log.toString().trim())
+        return !failed
+    }
+
+    /** Reuses an already-connected Wireless debugging device to retry the two grants. */
+    suspend fun grantConnected(): AdbResult {
+        if (!available) return AdbResult(-1, "ADB helper cannot run: ${diagnostics()}")
+        val log = StringBuilder()
+        val devices = run("devices")
+        log.appendLine("adb devices")
+        log.appendLine(devices.output.ifBlank { "exit ${devices.exitCode}" })
+        val serials = devices.output.lineSequence()
+            .map { it.trim() }
+            .filter { it.endsWith("\tdevice") }
+            .map { it.substringBefore("\t").trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        if (serials.isEmpty()) {
+            return AdbResult(
+                -1,
+                log.toString().trim() +
+                    "\nNo connected adb device found. Use Pair & grant again (or Connect & grant).",
+            )
+        }
+        var allOk = true
+        for (serial in serials) {
+            log.appendLine("Using $serial")
+            if (!grantPermissions(serial, log)) allOk = false
+        }
+        return AdbResult(if (allOk) 0 else 1, log.toString().trim())
     }
 }
