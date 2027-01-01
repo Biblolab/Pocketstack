@@ -1,0 +1,142 @@
+name: Build Pocketstack APK
+
+# Builds a signed release APK and attaches it to a GitHub Release.
+#
+# Signing material comes from repository secrets, never from the repo:
+#   KEYSTORE_BASE64    base64 of the .jks
+#   KEYSTORE_PASSWORD
+#   KEY_ALIAS
+#   KEY_PASSWORD
+#
+# Without those secrets the build still runs and produces an unsigned APK, so
+# forks can use this workflow too.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish the APK under"
+        required: true
+        default: "v0.1.0"
+      include_qemu:
+        description: "Bundle QEMU + libs so the embedded VM works (GPL, see notes)"
+        type: boolean
+        default: true
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Derive version from tag
+        id: version
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          NAME="${TAG#v}"
+          # versionCode must increase monotonically: 1.2.3 -> 10203
+          CODE=$(echo "$NAME" | awk -F. '{printf "%d%02d%02d", $1, $2, $3}')
+          echo "tag=$TAG"          >> "$GITHUB_OUTPUT"
+          echo "name=$NAME"        >> "$GITHUB_OUTPUT"
+          echo "code=${CODE:-1}"   >> "$GITHUB_OUTPUT"
+
+      - name: Bundle QEMU into jniLibs
+        if: ${{ github.event.inputs.include_qemu != 'false' }}
+        run: |
+          python3 tools/bundle_qemu.py --stage-only
+          python3 tools/select_qemu_libs.py app/src/main/jniLibs/arm64-v8a
+          du -sh app/src/main/jniLibs/arm64-v8a
+
+      - name: Decode keystore
+        id: keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+              echo "::error::KEYSTORE_BASE64 is set but KEYSTORE_PASSWORD or KEY_ALIAS is missing"
+              exit 1
+            fi
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            echo "path=$RUNNER_TEMP/release.p12" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::No KEYSTORE_BASE64 secret set — refusing to publish an unsigned APK"
+            exit 1
+          fi
+
+      - name: Build release APK
+        env:
+          KEYSTORE_FILE: ${{ steps.keystore.outputs.path }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_TYPE: ${{ secrets.KEYSTORE_TYPE }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Verify signature
+        id: verify
+        run: |
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          echo "apk=$APK" >> "$GITHUB_OUTPUT"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          if "$BT/apksigner" verify --print-certs "$APK"; then
+            echo "signed=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=no" >> "$GITHUB_OUTPUT"
+          fi
+          ls -lh "$APK"
+
+      - name: Rename artifact
+        id: rename
+        run: |
+          OUT="pocketstack-${{ steps.version.outputs.name }}.apk"
+          cp "${{ steps.verify.outputs.apk }}" "$OUT"
+          sha256sum "$OUT" | tee "$OUT.sha256"
+          echo "apk=$OUT" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.rename.outputs.apk }}
+          path: ${{ steps.rename.outputs.apk }}
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Pocketstack ${{ steps.version.outputs.name }}
+          body: |
+            Pocketstack prototype APK for arm64-v8a Android 8+ devices.
+
+            Signature verified in CI: **${{ steps.verify.outputs.signed }}**
+
+            The VM assets (Alpine + Docker + Dockhand) are on the `vm-assets-v1`
+            release. The app has that mirror URL prefilled under VM assets —
+            tap **Download all** then **Start**.
+
+            AVF/Gunyah permission test:
+            `adb shell pm grant com.biblolab.pocketstack android.permission.MANAGE_VIRTUAL_MACHINE`
+            `adb shell pm grant com.biblolab.pocketstack android.permission.USE_CUSTOM_VIRTUAL_MACHINE`
+
+            QEMU is GPLv2; sources: https://github.com/termux/termux-packages and https://www.qemu.org.
+          files: |
+            ${{ steps.rename.outputs.apk }}
+            ${{ steps.rename.outputs.apk }}.sha256

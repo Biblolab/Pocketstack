@@ -1,0 +1,23 @@
+*.iml
+.gradle/
+local.properties
+.idea/
+.DS_Store
+build/
+captures/
+.externalNativeBuild
+.cxx
+
+# VM binaries are built/fetched at build time, never committed
+app/src/main/jniLibs/
+vm-assets/
+*.so
+*.qcow2
+*.img
+*.gz
+
+
+# apt index + staged debs are fetched at build time
+tools/Packages
+tools/work/
+__pycache__/
