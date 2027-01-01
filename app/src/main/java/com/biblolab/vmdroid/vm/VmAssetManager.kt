@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 enum class AssetKind(val fileName: String, val humanName: String, val typicalSize: String) {
     KERNEL("vmlinuz-virt", "Alpine kernel", "~13 MB"),
     INITRAMFS("initramfs-virt", "Alpine initramfs", "~47 MB"),
-    ROOTFS("rootfs.img", "Root filesystem (Docker preinstalled)", "~1.5 GB"),
+    ROOTFS("rootfs.img", "Ubuntu 24.04 root filesystem", "~6 GB image"),
 }
 
 data class AssetReport(
@@ -157,11 +157,6 @@ class VmAssetManager(
 
         val notes = mutableListOf<String>()
         for ((kind, remoteName, decompress) in plan) {
-            val already = when (kind) {
-                AssetKind.ROOTFS -> rootfsFile.length() > 0
-                else -> false
-            }
-            if (already) continue
             val url = "$base/$remoteName"
             try {
                 onProgress("Downloading $remoteName…", null)

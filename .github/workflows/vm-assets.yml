@@ -16,11 +16,11 @@ on:
       tag:
         description: "Release tag to publish the assets under"
         required: true
-        default: "vm-assets-v1"
+        default: "vm-assets-v2"
       rootfs_size_mb:
         description: "rootfs image size in MB"
         required: true
-        default: "4096"
+        default: "6144"
   push:
     tags:
       - "vm-assets-*"
@@ -40,9 +40,9 @@ jobs:
 
       - name: Build Vmdroid VM assets
         env:
-          ROOTFS_SIZE_MB: ${{ github.event.inputs.rootfs_size_mb || '4096' }}
+          ROOTFS_SIZE_MB: ${{ github.event.inputs.rootfs_size_mb || '6144' }}
         run: |
-          ROOTFS_SIZE_MB="${ROOTFS_SIZE_MB:-4096}" ./tools/build-vm-image.sh "$GITHUB_WORKSPACE/vm-assets"
+          ROOTFS_SIZE_MB="${ROOTFS_SIZE_MB:-6144}" ./tools/build-vm-image.sh "$GITHUB_WORKSPACE/vm-assets"
 
       - name: Checksums
         working-directory: vm-assets
@@ -57,13 +57,15 @@ jobs:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           name: Vmdroid VM assets ${{ github.event.inputs.tag || github.ref_name }}
           body: |
-            Alpine + Docker + Dockhand VM assets for Vmdroid, built by
-            `tools/build-vm-image.sh` on an arm64 runner.
+            Plain Ubuntu 24.04 LTS arm64 VM assets for Vmdroid, built by
+            `tools/build-vm-image.sh` on an arm64 runner. No Docker or Dockhand
+            is preinstalled.
 
-            In the app: **VM assets → Download all**. The default mirror is
+            In the app: **VM assets → Download all** (this replaces old files).
+            The default mirror is
             `https://github.com/${{ github.repository }}/releases/download/${{ github.event.inputs.tag || github.ref_name }}`
 
-            The guest root password is the script default (`vmdroid`).
+            Terminal login: `root` / `vmdroid` (also SSH on `127.0.0.1:2222`).
             This is a prototype — do not expose it to an untrusted network.
           files: |
             vm-assets/vmlinuz-virt

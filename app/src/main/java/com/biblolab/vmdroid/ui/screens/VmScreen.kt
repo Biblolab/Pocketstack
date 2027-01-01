@@ -175,12 +175,17 @@ fun VmScreen() {
     var mirror by remember { mutableStateOf("") }
     var showQemuLog by remember { mutableStateOf(false) }
     var consoleInput by remember { mutableStateOf("") }
+    val consoleScroll = rememberScrollState()
 
     LaunchedEffect(Unit) {
         mirror = graph.assets.snapshotSettings().assetMirror
         assetReport = graph.assets.report()
         hyp = graph.vm.hypervisorReport()
         avfReport = graph.avf.report()
+    }
+
+    LaunchedEffect(consoleLines) {
+        if (consoleLines.isNotEmpty()) consoleScroll.scrollTo(Int.MAX_VALUE)
     }
 
     val pickKernel = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -242,8 +247,9 @@ fun VmScreen() {
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Text(
-                "Prototype companion runtime: an Alpine Linux guest runs Docker and Dockhand inside " +
-                    "a QEMU TCG VM. No root. Stop the VM before changing its resources.",
+                "Prototype companion runtime: a plain Ubuntu 24.04 guest runs inside a QEMU TCG VM. " +
+                    "No Docker or Dockhand is preinstalled — log in with the Terminal below and follow your " +
+                    "Pangolin guide. Stop the VM before changing its resources.",
                 style = MaterialTheme.typography.bodySmall,
                 color = AppTheme.colors.labelSecondary,
             )
@@ -268,8 +274,14 @@ fun VmScreen() {
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Dockhand on http://127.0.0.1:${settings?.daemonPort ?: 3000}",
+                        "Terminal below — root / vmdroid · SSH 127.0.0.1:${settings?.sshPort ?: 2222}",
                         style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Ports: 127.0.0.1:8080 → 80 · 127.0.0.1:8443 → 443 · 127.0.0.1:${settings?.daemonPort ?: 3000} → 3000",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppTheme.colors.labelSecondary,
                     )
                     (phase as? VmPhase.Booting)?.let { boot ->
                         Spacer(Modifier.height(6.dp))
@@ -571,11 +583,11 @@ fun VmScreen() {
                 footer = if (!assetReport.allPresent) "The VM can't start until all three files are present."
                 else "Built by tools/build-vm-image.sh; the mirror URL is prefilled.",
             ) {
-                AssetRow("Kernel", assetReport.kernel != null, "vmlinuz-virt · ~13 MB") { pickKernel.launch("*/*") }
+                AssetRow("Kernel", assetReport.kernel != null, "vmlinuz-virt · Ubuntu 24.04 kernel (~18 MB)") { pickKernel.launch("*/*") }
                 Hairline(startIndent = 52.dp)
-                AssetRow("Initramfs", assetReport.initramfs != null, "initramfs-virt · ~47 MB") { pickInitramfs.launch("*/*") }
+                AssetRow("Initramfs", assetReport.initramfs != null, "initramfs-virt · virtio + ext4 (~19 MB)") { pickInitramfs.launch("*/*") }
                 Hairline(startIndent = 52.dp)
-                AssetRow("Root filesystem", assetReport.rootfs != null, "rootfs.img · ~4 GB image, Docker + Dockhand setup") { pickRootfs.launch("*/*") }
+                AssetRow("Root filesystem", assetReport.rootfs != null, "rootfs.img · ~6 GB image, plain Ubuntu + SSH") { pickRootfs.launch("*/*") }
                 Hairline(startIndent = 52.dp)
                 AssetRow("QEMU", assetReport.qemuBinary != null, "Bundled in the APK", onImport = null)
                 Hairline(startIndent = 16.dp)
@@ -627,13 +639,19 @@ fun VmScreen() {
                 }
             }
 
-            // ------------------------------------------------------- console
-            InsetGroup(header = "Serial console", footer = "Guest tty on ttyAMA0 — log in as root for a recovery shell.") {
+            // ------------------------------------------------------ terminal
+            InsetGroup(
+                header = "Terminal",
+                footer = "Ubuntu login on ttyAMA0 — root / vmdroid. Type or paste a command, then tap Send.",
+            ) {
                 GroupBody {
                     MonoText(
-                        consoleLines.takeLast(60).joinToString("\n")
-                            .ifBlank { "Output appears here while the VM boots." },
-                        modifier = Modifier.fillMaxWidth().height(160.dp),
+                        consoleLines.takeLast(200).joinToString("\n")
+                            .ifBlank { "Boot output and the Ubuntu login prompt appear here." },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp)
+                            .verticalScroll(consoleScroll),
                         color = AppTheme.colors.labelSecondary,
                     )
                     Spacer(Modifier.height(10.dp))
@@ -641,7 +659,7 @@ fun VmScreen() {
                         OutlinedTextField(
                             value = consoleInput,
                             onValueChange = { consoleInput = it },
-                            placeholder = { Text("Send a line") },
+                            placeholder = { Text("Type a command…") },
                             singleLine = true,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.weight(1f),

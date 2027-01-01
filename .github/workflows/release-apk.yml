@@ -17,7 +17,7 @@ on:
       tag:
         description: "Release tag to publish the APK under"
         required: true
-        default: "v0.1.0"
+        default: "v0.2.0"
       include_qemu:
         description: "Bundle QEMU + libs so the embedded VM works (GPL, see notes)"
         type: boolean
@@ -129,9 +129,13 @@ jobs:
 
             Signature verified in CI: **${{ steps.verify.outputs.signed }}**
 
-            The VM assets (Alpine + Docker + Dockhand) are on the `vm-assets-v1`
-            release. The app has that mirror URL prefilled under VM assets —
-            tap **Download all** then **Start**.
+            The VM assets (plain Ubuntu 24.04, no Docker or Dockhand) are on the
+            `vm-assets-v2` release. The app has that mirror URL prefilled under
+            VM assets — tap **Download all** then **Start**.
+
+            Use the in-app **Terminal** below the VM controls to log in:
+            `root` / `vmdroid`. SSH is also forwarded on `127.0.0.1:2222`.
+            Web ports are forwarded: `8080→80`, `8443→443`, `3000→3000`.
 
             AVF/Gunyah permission test:
             `adb shell pm grant com.biblolab.vmdroid android.permission.MANAGE_VIRTUAL_MACHINE`

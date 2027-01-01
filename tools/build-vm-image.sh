@@ -2,250 +2,204 @@
 # =============================================================================
 # tools/build-vm-image.sh
 #
-# Builds the three VM assets that Docker Mobile loads at runtime:
+# Builds the three VM assets Vmdroid loads at runtime:
 #
-#   vmlinuz-virt    - Alpine Linux "virt" kernel (aarch64)
-#   initramfs-virt  - matching initramfs (ext4 + virtio capable)
-#   rootfs.img      - ext4 rootfs with Docker + OpenSSH preinstalled
+#   vmlinuz-virt    - Ubuntu 24.04 LTS arm64 kernel
+#   initramfs-virt  - matching initramfs (virtio + ext4)
+#   rootfs.img      - ext4 rootfs with plain Ubuntu, SSH, sudo and curl
 #
-# Needs Docker on your Linux/macOS build host (rootfs is built inside an
-# alpine:3.20 container). No --privileged and no loop devices: the image is
-# populated with `mkfs.ext4 -d`, which works on Docker Desktop for Mac too.
-# Kernel/initramfs are fetched from the Alpine CDN netboot artefacts.
+# The guest deliberately starts with no Docker and no Dockhand: it is a normal
+# minimal Ubuntu box so the selfhost guide / Pangolin installer can be followed
+# inside it.
 #
 # Usage:
 #   ./tools/build-vm-image.sh [output-dir]
 #
 # Environment:
-#   ROOTFS_SIZE_MB   rootfs image size in MB (default 4096; use ~1536 for
-#                    memory/storage-constrained targets such as an emulator)
+#   ROOTFS_SIZE_MB   rootfs image size in MB (default 6144)
 #   ROOT_PW          guest root password (default "vmdroid")
+#   UBUNTU_BASE_URL  optional override for the arm64 Ubuntu base tarball
 #
+# Needs an arm64 build host with sudo (native chroot, no binfmt) and curl.
 # Output: <output-dir>/{vmlinuz-virt,initramfs-virt,rootfs.img,rootfs.img.gz}
-# Drop those onto a web server (asset mirror) or import them from the app's
-# VM tab.
 # =============================================================================
 set -euo pipefail
 
 OUT="${1:-$(pwd)/vm-assets}"
-ALPINE_VERSION="3.20"
-ALPINE_MIRROR="https://dl-cdn.alpinelinux.org/alpine"
-DOCKER_TCP_PORT=2375
-ROOT_PW="${ROOT_PW:-vmdroid}"       # console login: root / <ROOT_PW>
-ROOTFS_SIZE_MB="${ROOTFS_SIZE_MB:-4096}"
+ROOTFS_SIZE_MB="${ROOTFS_SIZE_MB:-6144}"
+ROOT_PW="${ROOT_PW:-vmdroid}"
+UBUNTU_BASE_URL="${UBUNTU_BASE_URL:-https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.3-base-arm64.tar.gz}"
 
-mkdir -p "$OUT"
-
-# Kernel and initramfs are NOT taken from the CDN netboot artefacts: that
-# initramfs is built for network/modloop boot, ships no ext4 module (so
-# "mounting /dev/vda on /sysroot failed: Invalid argument") and its module
-# version drifts from whatever linux-virt the rootfs installs. Both are
-# generated from the rootfs itself instead, which keeps kernel, modules and
-# initramfs on exactly the same version.
-echo "==> [1/2] Building ${ROOTFS_SIZE_MB} MB rootfs + matching kernel inside an alpine:${ALPINE_VERSION} container"
-cat > /tmp/vmdroid-rootfs-setup.sh <<'EOS'
-set -euo pipefail
-
-OUT=/out
-IMG="$OUT/rootfs.img"
-
-# docker/docker-cli-compose live in community, which the base image does not
-# enable by default.
-cat > /etc/apk/repositories <<EOF
-https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION}/main
-https://dl-cdn.alpinelinux.org/alpine/v${ALPINE_VERSION}/community
-EOF
-
-apk update
-apk add --no-cache e2fsprogs e2fsprogs-extra coreutils
-
-# --- install Alpine userland into a directory -------------------------------
-# `--initdb` starts an empty apk database: the new root has neither a
-# repository list nor the signing keys, so seed both before installing.
-ROOT=/rootfs
-mkdir -p "$ROOT/etc/apk/keys"
-cp /etc/apk/repositories "$ROOT/etc/apk/repositories"
-cp -a /etc/apk/keys/. "$ROOT/etc/apk/keys/"
-
-apk add --root "$ROOT" --initdb --no-cache \
-    --repositories-file /etc/apk/repositories \
-    alpine-base openrc linux-virt docker docker-cli-compose openssh-server bash \
-    ca-certificates iptables ip6tables tzdata
-
-# --- network + services ------------------------------------------------------
-mkdir -p "$ROOT/etc/network"
-cat > "$ROOT/etc/network/interfaces" <<EOF
-auto lo
-iface lo inet loopback
-
-auto eth0
-iface eth0 inet dhcp
-EOF
-
-# DNS: QEMU's user-mode network hands the guest 10.0.2.3, and slirp forwards
-# those queries to whatever the *host* lists in /etc/resolv.conf. Android has
-# no /etc/resolv.conf, so every lookup times out ("lookup registry-1.docker.io
-# on 10.0.2.3:53: i/o timeout") and `docker pull` cannot work. Resolve against
-# public servers instead — slirp NATs that out fine — and keep udhcpc from
-# putting 10.0.2.3 back on every DHCP renewal.
-mkdir -p "$ROOT/etc/udhcpc"
-printf 'RESOLV_CONF="no"\n' > "$ROOT/etc/udhcpc/udhcpc.conf"
-printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 10.0.2.3\n' > "$ROOT/etc/resolv.conf"
-
-# Docker daemon: TCP listener for the phone app + default unix socket.
-mkdir -p "$ROOT/etc/docker"
-cat > "$ROOT/etc/docker/daemon.json" <<EOF
-{
-  "log-driver": "json-file",
-  "iptables": true,
-  "max-concurrent-downloads": 1
-}
-EOF
-
-# Unix socket only. The guest is not exposing the raw Docker API; Dockhand talks
-# to it through socket-proxy on a private compose network.
-cat > "$ROOT/etc/conf.d/docker" <<EOF
-DOCKER_OPTS="--host=unix:///var/run/docker.sock"
-EOF
-
-# Dockhand + socket-proxy, started by OpenRC once dockerd is ready.
-mkdir -p "$ROOT/root/dockhand" "$ROOT/opt/dockhand/data"
-cat > "$ROOT/root/dockhand/docker-compose.yml" <<'EOF'
-services:
-  socket-proxy:
-    image: tecnativa/docker-socket-proxy
-    container_name: socket-proxy
-    restart: unless-stopped
-    environment:
-      - CONTAINERS=1
-      - IMAGES=1
-      - NETWORKS=1
-      - VOLUMES=1
-      - EVENTS=1
-      - POST=1
-      - DELETE=1
-      - INFO=1
-      - SYSTEM=1
-      - ALLOW_START=1
-      - ALLOW_STOP=1
-      - ALLOW_RESTARTS=1
-      - EXEC=1
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    networks: [socket-proxy]
-
-  dockhand:
-    image: fnsys/dockhand:latest
-    container_name: dockhand
-    restart: unless-stopped
-    depends_on: [socket-proxy]
-    ports:
-      - "3000:3000"
-    volumes:
-      - /opt/dockhand/data:/opt/dockhand/data
-    environment:
-      - DOCKER_HOST=tcp://socket-proxy:2375
-      - DATA_DIR=/opt/dockhand/data
-      - TZ=UTC
-    networks: [socket-proxy, default]
-
-networks:
-  socket-proxy:
-    internal: true
-EOF
-cat > "$ROOT/etc/init.d/dockhand" <<'EOF'
-#!/sbin/openrc-run
-description="Dockhand stack"
-
-depend() {
-    need net
-    need docker
-    after docker net
-}
-
-start() {
-    ebegin "Starting Dockhand"
-    i=0
-    while [ "$i" -lt 30 ]; do
-        if /usr/bin/docker info >/dev/null 2>&1; then break; fi
-        sleep 1
-        i=$((i + 1))
-    done
-    mkdir -p /opt/dockhand/data
-    /usr/bin/docker compose -f /root/dockhand/docker-compose.yml up -d
-    eend $?
-}
-
-stop() {
-    ebegin "Stopping Dockhand"
-    /usr/bin/docker compose -f /root/dockhand/docker-compose.yml down
-    eend $?
-}
-EOF
-chmod 0755 "$ROOT/etc/init.d/dockhand"
-chroot "$ROOT" rc-update add dockhand default || true
-
-chroot "$ROOT" rc-update add networking boot || true
-chroot "$ROOT" rc-update add docker boot || true
-chroot "$ROOT" rc-update add sshd boot || true
-
-# sshd: allow root login for recovery (password set below).
-sed -i 's/^#\?PermitRootLogin.*/PermitRootLogin yes/' "$ROOT/etc/ssh/sshd_config" || true
-
-# A getty on the virt machine's serial console, so the app's console viewer
-# gives a real login shell (aarch64 "virt" uses ttyAMA0, not ttyS0).
-if ! grep -q ttyAMA0 "$ROOT/etc/inittab"; then
-    echo 'ttyAMA0::respawn:/sbin/getty -L 0 ttyAMA0 vt100' >> "$ROOT/etc/inittab"
+if [ "$(uname -m)" != "aarch64" ] && [ "$(uname -m)" != "arm64" ]; then
+    echo "build-vm-image.sh must run on an arm64 host (guest is aarch64)" >&2
+    exit 1
 fi
 
-# root password (console + ssh)
-chroot "$ROOT" sh -c "echo 'root:${ROOT_PW}' | chpasswd"
+SUDO=""
+if [ "$(id -u)" -ne 0 ]; then
+    SUDO="sudo"
+fi
 
-# Boot hygiene: mount standard filesystems early.
-cat > "$ROOT/etc/fstab" <<EOF
-/dev/vda / ext4 rw,noatime 0 1
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
+WORK="$(mktemp -d /tmp/vmdroid-ubuntu.XXXXXX)"
+ROOT="$WORK/root"
+mkdir -p "$ROOT"
+
+unmount_all() {
+    for d in dev/pts dev proc sys; do
+        $SUDO umount "$ROOT/$d" 2>/dev/null || true
+    done
+}
+
+cleanup() {
+    set +e
+    unmount_all
+    $SUDO rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+echo "==> [1/3] Downloading Ubuntu 24.04 arm64 base rootfs"
+curl -fsSL "$UBUNTU_BASE_URL" -o "$WORK/ubuntu-base.tar.gz"
+$SUDO tar -xzf "$WORK/ubuntu-base.tar.gz" -C "$ROOT"
+
+# Run apt inside the rootfs with host networking/DNS.
+$SUDO cp /etc/resolv.conf "$ROOT/etc/resolv.conf"
+$SUDO mkdir -p "$ROOT/proc" "$ROOT/sys" "$ROOT/dev/pts"
+$SUDO mount --bind /proc "$ROOT/proc"
+$SUDO mount --bind /sys "$ROOT/sys"
+$SUDO mount --bind /dev "$ROOT/dev"
+$SUDO mount --bind /dev/pts "$ROOT/dev/pts"
+
+echo "==> [2/3] Installing Ubuntu userland, kernel, OpenSSH and networkd"
+$SUDO chroot "$ROOT" /usr/bin/env ROOT_PW="$ROOT_PW" DEBIAN_FRONTEND=noninteractive bash -s <<'EOS'
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+apt-get update
+apt-get install -y --no-install-recommends \
+    linux-image-virtual \
+    initramfs-tools \
+    systemd-sysv \
+    openssh-server \
+    sudo \
+    curl \
+    ca-certificates \
+    iproute2 \
+    iputils-ping \
+    procps \
+    less \
+    nano \
+    tzdata
+
+# --- identity + login --------------------------------------------------------
+echo "vmdroid" > /etc/hostname
+cat > /etc/hosts <<'EOF'
+127.0.0.1 localhost
+127.0.1.1 vmdroid
 EOF
 
-# --- kernel + initramfs, generated against this exact rootfs ------------------
-KVER="$(ls "$ROOT/lib/modules" | head -n1)"
-echo "kernel in rootfs: $KVER"
-chroot "$ROOT" mkinitfs -F "base virtio ext4 scsi" -o /boot/initramfs-virt "$KVER"
-cp "$ROOT/boot/vmlinuz-virt"   "$OUT/vmlinuz-virt"
-cp "$ROOT/boot/initramfs-virt" "$OUT/initramfs-virt"
+echo "root:${ROOT_PW}" | chpasswd
+mkdir -p /etc/ssh/sshd_config.d
+cat > /etc/ssh/sshd_config.d/10-vmdroid.conf <<'EOF'
+PermitRootLogin yes
+PasswordAuthentication yes
+KbdInteractiveAuthentication yes
+UsePAM yes
+EOF
+ssh-keygen -A >/dev/null
 
-# --- pack the rootfs ----------------------------------------------------------
-# mkfs.ext4 -d populates the filesystem straight from a directory: no loop
-# device, no mount, no --privileged (and it works on Docker Desktop for Mac).
-rm -f "$IMG"
-truncate -s "${SIZE_MB}M" "$IMG"
-# Trim ext4 features that older/leaner kernels reject at mount time
-# ("mounting /dev/vda on /sysroot failed: Invalid argument").
-mkfs.ext4 -F -q -O ^metadata_csum_seed,^orphan_file -d "$ROOT" "$IMG"
+# --- networking via systemd-networkd + QEMU user-mode DHCP -------------------
+mkdir -p /etc/systemd/network
+cat > /etc/systemd/network/10-eth0.network <<'EOF'
+[Match]
+Name=eth0
 
-# The container runs as root with a restrictive umask, so everything it drops
-# in the bind mount comes out mode 0600 root-owned. On Linux (CI included) the
-# calling user then cannot even read its own build output.
-chmod 0644 "$OUT/vmlinuz-virt" "$OUT/initramfs-virt" "$IMG"
+[Network]
+DHCP=yes
+DNS=1.1.1.1
+DNS=8.8.8.8
+IPv6AcceptRA=no
+EOF
+rm -f /etc/resolv.conf
+cat > /etc/resolv.conf <<'EOF'
+nameserver 1.1.1.1
+nameserver 8.8.8.8
+EOF
 
-echo "rootfs ready: $IMG"
+cat > /etc/fstab <<'EOF'
+/dev/vda / ext4 rw,noatime,errors=remount-ro 0 1
+EOF
+
+# --- QEMU's PL031 RTC keeps the guest clock aligned with the phone -----------
+# rtc-pl031 is in linux-modules-extra; pull just that one module instead of
+# installing hundreds of MB of unrelated drivers.
+KVER="$(ls /lib/modules | head -n1)"
+mkdir -p /tmp/rtcmod
+(
+    cd /tmp/rtcmod
+    apt-get download "linux-modules-extra-${KVER}" >/dev/null 2>&1 || true
+    DEB="$(ls linux-modules-extra-*.deb 2>/dev/null | head -n1 || true)"
+    if [ -n "$DEB" ]; then
+        MEMBER="$(dpkg-deb -c "$DEB" | awk '/rtc-pl031\.ko/ && !found {sub(/^\.\//,"",$6); found=$6} END {print found}')"
+        if [ -n "$MEMBER" ]; then
+            mkdir -p "/lib/modules/${KVER}/kernel/drivers/rtc"
+            dpkg-deb --fsys-tarfile "$DEB" > /tmp/rtcmod/modules-extra.tar
+            tar -xOf /tmp/rtcmod/modules-extra.tar "./$MEMBER" \
+                > "/lib/modules/${KVER}/kernel/drivers/rtc/$(basename "$MEMBER")"
+        fi
+    fi
+)
+rm -rf /tmp/rtcmod
+depmod -a "$KVER"
+
+# --- boot: serial console + virtio storage/network + RTC ---------------------
+cat > /etc/initramfs-tools/modules <<'EOF'
+virtio_blk
+virtio_pci
+virtio_net
+virtio_scsi
+ext4
+rtc-pl031
+EOF
+update-initramfs -u -k all
+
+systemctl enable serial-getty@ttyAMA0.service >/dev/null 2>&1 || true
+systemctl enable ssh.service >/dev/null 2>&1 || true
+systemctl enable systemd-networkd.service >/dev/null 2>&1 || true
+systemctl enable systemd-networkd.socket >/dev/null 2>&1 || true
+
+# Keep the image lean; the guide runs apt update itself.
+apt-get clean
+rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
+rm -rf /var/log/installer /var/log/*.log 2>/dev/null || true
 EOS
 
-docker run --rm \
-    -e SIZE_MB="$ROOTFS_SIZE_MB" \
-    -e ALPINE_VERSION="$ALPINE_VERSION" \
-    -e ROOT_PW="$ROOT_PW" \
-    -e DOCKER_TCP_PORT="$DOCKER_TCP_PORT" \
-    -v "$OUT:/out" \
-    -v /tmp/vmdroid-rootfs-setup.sh:/setup.sh \
-    "alpine:${ALPINE_VERSION}" \
-    sh /setup.sh
+unmount_all
 
-echo "==> [2/2] Compressing rootfs for distribution"
-gzip -kf "$OUT/rootfs.img"
+# --- copy out kernel/initramfs ------------------------------------------------
+KERNEL="$(ls "$ROOT"/boot/vmlinuz-* 2>/dev/null | head -n1)"
+INITRD="$(ls "$ROOT"/boot/initrd.img-* 2>/dev/null | head -n1)"
+if [ -z "$KERNEL" ] || [ -z "$INITRD" ]; then
+    echo "ubuntu kernel or initramfs not found under $ROOT/boot" >&2
+    exit 1
+fi
+$SUDO cp "$KERNEL" "$OUT/vmlinuz-virt"
+$SUDO cp "$INITRD" "$OUT/initramfs-virt"
+$SUDO chmod 0644 "$OUT/vmlinuz-virt" "$OUT/initramfs-virt"
+
+echo "==> [3/3] Packing ${ROOTFS_SIZE_MB} MB ext4 rootfs"
+IMG="$OUT/rootfs.img"
+rm -f "$IMG"
+truncate -s "${ROOTFS_SIZE_MB}M" "$IMG"
+$SUDO mkfs.ext4 -F -q -O ^metadata_csum_seed,^orphan_file -d "$ROOT" "$IMG" >/dev/null
+$SUDO chown "$(id -u):$(id -g)" "$IMG"
+gzip -kf "$IMG"
+$SUDO chown "$(id -u):$(id -g)" "$OUT/vmlinuz-virt" "$OUT/initramfs-virt" "$IMG" "$OUT/rootfs.img.gz" 2>/dev/null || true
+chmod 0644 "$OUT/vmlinuz-virt" "$OUT/initramfs-virt" "$IMG" "$OUT/rootfs.img.gz"
 
 echo
 echo "Done. Files in $OUT:"
 ls -lh "$OUT"
 echo
-echo "Serve them (e.g. 'python3 -m http.server' in $OUT) and point the app's"
-echo "asset mirror at http://<your-host>:8000/ — or import them via the VM tab."
+echo "Root login: root / $ROOT_PW"

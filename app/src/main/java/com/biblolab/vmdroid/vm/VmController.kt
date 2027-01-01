@@ -15,16 +15,16 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
+import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.TimeUnit
 
 /**
- * Owns the VM process that boots the Alpine Linux guest with Docker
- * preinstalled, supervises its lifecycle, exposes the serial console and
- * manages runtime port-forwarding through the QEMU monitor.
+ * Owns the VM process that boots the plain Ubuntu 24.04 guest, supervises its
+ * lifecycle, exposes the serial terminal and manages runtime port-forwarding
+ * through the QEMU monitor.
  *
  * Backend selection is automatic:
  *  - /dev/kvm openable (rooted device or sepolicy-patched ROM)  -> QEMU KVM,
@@ -162,16 +162,16 @@ class VmController(
             startLogPoller()
 
             _phase.value = VmPhase.Booting(
-                if (useKvm) "KVM boot — waiting for Dockhand on 127.0.0.1:${s.daemonPort}…"
-                else "Booting QEMU TCG — waiting for Dockhand on 127.0.0.1:${s.daemonPort}…"
+                if (useKvm) "KVM boot — waiting for SSH on 127.0.0.1:${s.sshPort}…"
+                else "Booting Ubuntu (QEMU TCG) — waiting for SSH on 127.0.0.1:${s.sshPort}…"
             )
-            val ready = awaitDaemon(s.daemonPort, proc)
+            val ready = awaitSsh(s.sshPort, proc)
             if (!ready) {
                 val alive = proc.isAlive
                 val tail = logTail()
                 stopInternal()
                 val msg = buildString {
-                    append("Dockhand did not answer within 6 minutes")
+                    append("Ubuntu did not answer SSH within 15 minutes")
                     if (!alive) append(" — QEMU exited early")
                     append(".\n\nLast QEMU output:\n$tail")
                 }
@@ -213,13 +213,18 @@ class VmController(
             "-device", "virtio-rng-pci",
             "-kernel", assets.kernelFile.absolutePath,
             "-initrd", assets.initramfsFile.absolutePath,
-            "-append", "console=ttyAMA0 root=/dev/vda rw modules=ext4 quiet",
+            "-append", "console=ttyAMA0 root=/dev/vda rw net.ifnames=0",
             "-drive", "if=none,id=hd0,format=raw,file=${assets.rootfsFile.absolutePath}",
             // romfile=: without a datadir QEMU cannot load efi-virtio.rom and
             // aborts at startup. The ROM is only a PXE/boot-from-device stub,
             // which direct kernel boot never uses.
             "-device", "virtio-blk-pci,drive=hd0,romfile=",
-            "-netdev", "user,id=n0,hostfwd=tcp:127.0.0.1:${s.sshPort}-:22,hostfwd=tcp:127.0.0.1:${s.daemonPort}-:3000",
+            "-netdev",
+            "user,id=n0," +
+                "hostfwd=tcp:127.0.0.1:${s.sshPort}-:22," +
+                "hostfwd=tcp:127.0.0.1:8080-:80," +
+                "hostfwd=tcp:127.0.0.1:8443-:443," +
+                "hostfwd=tcp:127.0.0.1:${s.daemonPort}-:3000",
             "-device", "virtio-net-pci,netdev=n0,romfile=",
             // server=on,wait=off: QEMU creates and listens on these sockets
             // instead of trying to connect to something already there.
@@ -230,21 +235,26 @@ class VmController(
         )
     }
 
-    private suspend fun awaitDaemon(androidPort: Int, proc: Process): Boolean {
-        val client = OkHttpClient.Builder()
-            .connectTimeout(1, TimeUnit.SECONDS)
-            .readTimeout(3, TimeUnit.SECONDS)
-            .build()
-        val deadline = System.currentTimeMillis() + 6 * 60 * 1000
+    /**
+     * QEMU's hostfwd accepts TCP connections before the guest sshd is up, so
+     * check for the SSH banner rather than just a successful connect.
+     */
+    private suspend fun awaitSsh(androidPort: Int, proc: Process): Boolean {
+        val deadline = System.currentTimeMillis() + 15 * 60 * 1000
         while (System.currentTimeMillis() < deadline) {
             if (!proc.isAlive) return false
+            var socket: Socket? = null
             try {
-                val resp = client.newCall(
-                    Request.Builder().url("http://127.0.0.1:$androidPort/").build()
-                ).execute()
-                resp.use { if (it.code in 200..399) return true }
+                socket = Socket()
+                socket.connect(InetSocketAddress("127.0.0.1", androidPort), 1000)
+                socket.soTimeout = 2000
+                val buf = ByteArray(4)
+                val read = socket.getInputStream().read(buf)
+                if (read == 4 && String(buf, Charsets.US_ASCII) == "SSH-") return true
             } catch (_: Exception) {
-                // QEMU is up but the guest / Dockhand is not listening yet.
+                // QEMU is up but Ubuntu / sshd is not ready yet.
+            } finally {
+                runCatching { socket?.close() }
             }
             delay(1500)
         }
@@ -400,8 +410,8 @@ class VmController(
 
     private fun missingMessage(r: AssetReport): String {
         val missing = buildList {
-            if (r.kernel == null) add("Alpine kernel (vmlinuz-virt)")
-            if (r.initramfs == null) add("Alpine initramfs (initramfs-virt)")
+            if (r.kernel == null) add("Ubuntu kernel (vmlinuz-virt)")
+            if (r.initramfs == null) add("Ubuntu initramfs (initramfs-virt)")
             if (r.rootfs == null) add("Root filesystem (rootfs.img)")
             if (r.qemuBinary == null) add("QEMU binary (libqemu_system_aarch64.so in jniLibs)")
         }

@@ -50,7 +50,8 @@ data class AppSettings(
     val startOnBoot: Boolean = false,
 )
 
-const val DEFAULT_ASSET_MIRROR = "https://github.com/Biblolab/Vmdroid/releases/download/vm-assets-v1"
+const val DEFAULT_ASSET_MIRROR = "https://github.com/Biblolab/Vmdroid/releases/download/vm-assets-v2"
+private const val ALPINE_ASSET_MIRROR = "https://github.com/Biblolab/Vmdroid/releases/download/vm-assets-v1"
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "vmdroid_settings")
 
@@ -81,7 +82,9 @@ class SettingsRepository(private val app: Application) {
             sshPort = p[K.sshPort] ?: 2222,
             vmRamMb = p[K.vmRamMb] ?: 1536,
             vmCpus = p[K.vmCpus] ?: 2,
-            assetMirror = p[K.assetMirror] ?: DEFAULT_ASSET_MIRROR,
+            assetMirror = p[K.assetMirror]
+                ?.takeUnless { it == ALPINE_ASSET_MIRROR }
+                ?: DEFAULT_ASSET_MIRROR,
             exposeOnLan = p[K.exposeOnLan] ?: false,
             startOnBoot = p[K.startOnBoot] ?: false,
         )
