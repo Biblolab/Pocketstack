@@ -1,6 +1,9 @@
 package com.biblolab.vmdroid.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -220,6 +224,63 @@ fun VmScreen() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) VmService.start(context)
+    }
+
+    var logNote by remember { mutableStateOf("") }
+
+    fun buildLogs(): String = buildString {
+        val appVersion = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull() ?: "?"
+        appendLine("Vmdroid $appVersion")
+        appendLine("phase: $phase")
+        appendLine("accelerator: $accelerator")
+        (phase as? VmPhase.Booting)?.let { appendLine("booting: ${it.message}") }
+        (phase as? VmPhase.Failed)?.let { appendLine("failure: ${it.message}") }
+        appendLine(
+            "assets: kernel=${assetReport.kernel != null} " +
+                "initramfs=${assetReport.initramfs != null} " +
+                "rootfs=${assetReport.rootfs != null} " +
+                "qemu=${assetReport.qemuBinary != null}"
+        )
+        settings?.let { s ->
+            appendLine(
+                "settings: sshPort=${s.sshPort} daemonPort=${s.daemonPort} " +
+                    "ramMb=${s.vmRamMb} cpus=${s.vmCpus} mirror=${s.assetMirror}"
+            )
+        }
+        appendLine("avf: ${avfReport?.summary ?: "not checked"}")
+        appendLine()
+        appendLine("=== Terminal ===")
+        appendLine(consoleLines.takeLast(200).joinToString("\n").ifBlank { "(empty)" })
+        appendLine()
+        appendLine("=== ADB ===")
+        appendLine(adbLog.ifBlank { "(empty)" })
+        appendLine()
+        appendLine("=== qemu.log ===")
+        val qemu = runCatching { graph.vm.logTail(300) }.getOrDefault("")
+        appendLine(qemu.ifBlank { bootLog.joinToString("\n") }.ifBlank { "(empty)" })
+    }
+
+    fun copyLogs() {
+        runCatching {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Vmdroid logs", buildLogs()))
+            logNote = "Copied to clipboard."
+        }.onFailure { logNote = "Copy failed: ${it.message}" }
+    }
+
+    val saveLogLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val stream = context.contentResolver.openOutputStream(uri)
+                    ?: error("Cannot open the selected file")
+                stream.use { it.write(buildLogs().toByteArray()) }
+            }.onSuccess { logNote = "Log file saved." }
+                .onFailure { logNote = "Save failed: ${it.message}" }
+        }
     }
 
     fun startVm() {
@@ -645,15 +706,17 @@ fun VmScreen() {
                 footer = "Ubuntu login on ttyAMA0 — root / vmdroid. Type or paste a command, then tap Send.",
             ) {
                 GroupBody {
-                    MonoText(
-                        consoleLines.takeLast(200).joinToString("\n")
-                            .ifBlank { "Boot output and the Ubuntu login prompt appear here." },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(260.dp)
-                            .verticalScroll(consoleScroll),
-                        color = AppTheme.colors.labelSecondary,
-                    )
+                    SelectionContainer {
+                        MonoText(
+                            consoleLines.takeLast(200).joinToString("\n")
+                                .ifBlank { "Boot output and the Ubuntu login prompt appear here." },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp)
+                                .verticalScroll(consoleScroll),
+                            color = AppTheme.colors.labelSecondary,
+                        )
+                    }
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
@@ -679,19 +742,43 @@ fun VmScreen() {
             // --------------------------------------------------- diagnostics
             InsetGroup(header = "Diagnostics") {
                 GroupBody {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         TapTag(
                             label = if (showQemuLog) "Hide qemu.log" else "Show qemu.log",
                             onClick = { showQemuLog = !showQemuLog },
                         )
                     }
-                    if (showQemuLog) {
-                        Spacer(Modifier.height(8.dp))
-                        MonoText(
-                            bootLog.joinToString("\n").ifBlank { "(no output yet)" },
-                            modifier = Modifier.fillMaxWidth().height(200.dp),
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TapTag(label = "Copy logs", onClick = { copyLogs() })
+                        TapTag(
+                            label = "Save log file",
+                            onClick = { saveLogLauncher.launch("vmdroid-logs.txt") },
+                        )
+                    }
+                    if (logNote.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            logNote,
+                            style = MaterialTheme.typography.labelMedium,
                             color = AppTheme.colors.labelSecondary,
                         )
+                    }
+                    if (showQemuLog) {
+                        Spacer(Modifier.height(8.dp))
+                        SelectionContainer {
+                            MonoText(
+                                bootLog.joinToString("\n").ifBlank { "(no output yet)" },
+                                modifier = Modifier.fillMaxWidth().height(200.dp),
+                                color = AppTheme.colors.labelSecondary,
+                            )
+                        }
                     }
                 }
             }
