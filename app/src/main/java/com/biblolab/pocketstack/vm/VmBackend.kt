@@ -1,5 +1,7 @@
 package com.biblolab.pocketstack.vm
 
+import com.biblolab.pocketstack.docker.VmPhase
+
 import kotlinx.coroutines.flow.StateFlow
 
 /** Result of probing whether a backend can run on this device. */

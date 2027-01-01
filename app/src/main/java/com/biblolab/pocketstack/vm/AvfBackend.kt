@@ -1,6 +1,6 @@
 package com.biblolab.pocketstack.vm
 
-import android.app.Application
+import android.content.Context
 import android.os.Build
 import android.os.IBinder
 import java.io.File
@@ -34,7 +34,7 @@ import java.io.File
  * AIDL files to vendor, the vm_config.json schema, the sepolicy allowlist,
  * and the networking story).
  */
-class AvfBackend(@Suppress("unused") private val app: Application) {
+class AvfBackend(@Suppress("unused") private val context: Context) {
     // app is retained for the platform-privileged binder client (path A in
     // docs/AVF_BACKEND.md); the probe itself deliberately needs no context.
 
