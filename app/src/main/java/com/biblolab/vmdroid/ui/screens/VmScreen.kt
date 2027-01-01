@@ -1,8 +1,10 @@
 package com.biblolab.vmdroid.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +59,7 @@ import com.biblolab.vmdroid.ui.components.rememberHaptics
 import com.biblolab.vmdroid.ui.theme.AppTheme
 import com.biblolab.vmdroid.vm.AssetKind
 import com.biblolab.vmdroid.vm.AvfPermissionReport
+import com.biblolab.vmdroid.vm.OnDeviceAdb
 import com.biblolab.vmdroid.vm.HypervisorReport
 import com.biblolab.vmdroid.vm.VmService
 import kotlinx.coroutines.launch
@@ -77,6 +80,56 @@ fun VmScreen() {
     var assetReport by remember { mutableStateOf(graph.assets.report()) }
     var hyp by remember { mutableStateOf<HypervisorReport?>(null) }
     var avfReport by remember { mutableStateOf<AvfPermissionReport?>(null) }
+    val adb = remember(context) { OnDeviceAdb(context) }
+    var pairPort by remember { mutableStateOf("") }
+    var pairCode by remember { mutableStateOf("") }
+    var connectPort by remember { mutableStateOf("") }
+    var adbBusy by remember { mutableStateOf(false) }
+    var adbLog by remember { mutableStateOf("") }
+
+    fun openDeveloperSettings() {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure { adbLog = "Could not open Developer options: ${it.message}" }
+    }
+
+    fun pairWireless() {
+        if (adbBusy) return
+        val port = pairPort.trim().toIntOrNull()
+        val code = pairCode.trim()
+        if (port == null || port !in 1..65535 || code.isBlank()) {
+            adbLog = "Enter the pairing port and 6-digit pairing code."
+            return
+        }
+        adbBusy = true
+        adbLog = "Pairing…"
+        scope.launch {
+            val r = adb.pair(port, code)
+            adbLog = r.output.ifBlank { if (r.ok) "Paired." else "Pairing failed." }
+            if (r.ok) pairCode = ""
+            adbBusy = false
+        }
+    }
+
+    fun connectAndGrant() {
+        if (adbBusy) return
+        val port = connectPort.trim().toIntOrNull()
+        if (port == null || port !in 1..65535) {
+            adbLog = "Enter the Wireless debugging port shown on the main Wireless debugging screen."
+            return
+        }
+        adbBusy = true
+        adbLog = "Connecting and granting…"
+        scope.launch {
+            val r = adb.connectAndGrant(port)
+            adbLog = r.output.ifBlank { if (r.ok) "Done." else "Failed." }
+            avfReport = graph.avf.report()
+            adbBusy = false
+        }
+    }
     var busyMessage by remember { mutableStateOf<String?>(null) }
     var mirror by remember { mutableStateOf("") }
     var showQemuLog by remember { mutableStateOf(false) }
@@ -362,6 +415,91 @@ fun VmScreen() {
                         TapTag(
                             label = "Recheck AVF",
                             onClick = { avfReport = graph.avf.report() },
+                        )
+                    }
+                }
+            }
+
+            // ---------------------------------------- on-device adb pairing
+            InsetGroup(
+                header = "Grant over Wireless debugging",
+                footer = "Android 11+: Developer options → Wireless debugging. Pairing and connection ports are different.",
+            ) {
+                GroupBody {
+                    Text(
+                        "1. Open Developer options and enable Wireless debugging.\n" +
+                            "2. Tap Pair device with pairing code, enter its port + code below, tap Pair.\n" +
+                            "3. Enter the port from the main Wireless debugging screen, tap Connect & grant.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppTheme.colors.labelSecondary,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlineAction(
+                            label = "Developer options",
+                            onClick = { openDeveloperSettings() },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = pairPort,
+                            onValueChange = { pairPort = it.filter(Char::isDigit).take(5) },
+                            label = { Text("Pairing port") },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = pairCode,
+                            onValueChange = { pairCode = it.filter(Char::isDigit).take(6) },
+                            label = { Text("Pairing code") },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = connectPort,
+                            onValueChange = { connectPort = it.filter(Char::isDigit).take(5) },
+                            label = { Text("Wireless debugging port") },
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlineAction(
+                            label = "Pair",
+                            onClick = { pairWireless() },
+                            enabled = !adbBusy && adb.available,
+                            modifier = Modifier.weight(1f),
+                        )
+                        FilledAction(
+                            label = "Connect & grant",
+                            onClick = { connectAndGrant() },
+                            enabled = !adbBusy && adb.available,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (!adb.available) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "ADB helper not present in this APK build.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AppTheme.colors.statusError,
+                        )
+                    }
+                    if (adbLog.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        MonoText(
+                            adbLog.takeLast(3000),
+                            modifier = Modifier.fillMaxWidth(),
+                            color = AppTheme.colors.labelSecondary,
                         )
                     }
                 }

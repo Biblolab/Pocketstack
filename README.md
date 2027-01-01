@@ -22,9 +22,17 @@ This is a prototype for hardware/runtime testing, not a finished product.
 
 Root SSH in the guest: `ssh -p 2222 root@127.0.0.1`, default password `vmdroid`.
 
-## AVF / Gunyah probe
+## Grant AVF permissions on the phone (no PC)
 
-Grant the development permissions over adb, then tap **Recheck AVF** in the app:
+Vmdroid bundles the Termux `adb` client so it can pair with Android's own Wireless debugging and grant the two permissions itself.
+
+1. Open **Developer options** from the app (or Settings → About phone → tap Build number 7 times).
+2. Turn on **Wireless debugging**.
+3. Tap **Pair device with pairing code**. Enter the pairing port and 6-digit code in Vmdroid, tap **Pair**.
+4. Go back to the main **Wireless debugging** screen. Enter the port shown there, tap **Connect & grant**.
+5. Tap **Recheck AVF**.
+
+Second option if you already have adb on a PC:
 
 ```bash
 adb shell pm grant com.biblolab.vmdroid android.permission.MANAGE_VIRTUAL_MACHINE

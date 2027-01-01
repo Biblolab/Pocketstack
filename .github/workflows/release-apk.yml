@@ -60,6 +60,7 @@ jobs:
         run: |
           python3 tools/bundle_qemu.py --stage-only
           python3 tools/select_qemu_libs.py app/src/main/jniLibs/arm64-v8a
+          python3 tools/bundle_adb.py app/src/main/jniLibs/arm64-v8a
           du -sh app/src/main/jniLibs/arm64-v8a
 
       - name: Decode keystore
