@@ -261,10 +261,24 @@ class OnDeviceAdb(private val context: Context) {
             .filter { it.isNotEmpty() }
             .toList()
         if (serials.isEmpty()) {
+            log.appendLine("No connected device; trying to reconnect with the saved adb key…")
+            val target = discoverConnectWithNsd() ?: discoverConnectWithAdbMdns(log)
+            if (target != null) {
+                log.appendLine("Found connection target ${target.target}")
+                val connect = run("connect", target.target)
+                log.appendLine("adb connect ${target.target}")
+                log.appendLine(connect.output)
+                val connected = connect.exitCode == 0 &&
+                    (connect.output.contains("connected to", ignoreCase = true) ||
+                        connect.output.contains("already connected", ignoreCase = true))
+                if (connected) {
+                    return AdbResult(if (grantPermissions(target.target, log)) 0 else 1, log.toString().trim())
+                }
+            }
             return AdbResult(
                 -1,
                 log.toString().trim() +
-                    "\nNo connected adb device found. Use Pair & grant again (or Connect & grant).",
+                    "\nCould not reconnect automatically. Use Pair & grant again (or Connect & grant).",
             )
         }
         var allOk = true

@@ -411,7 +411,7 @@ fun VmScreen() {
             // ------------------------------------------------- AVF permissions
             InsetGroup(
                 header = "AVF permissions",
-                footer = "Recheck AVF retries the two grants over the existing adb connection and refreshes the rows.",
+                footer = "Recheck AVF reconnects with the saved adb key, retries the two grants, and refreshes the rows. No re-pairing needed after an app update.",
             ) {
                 val r = avfReport
                 if (r == null) {
